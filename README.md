@@ -7,7 +7,7 @@ last available slot on the same resource at the same instant is the core problem
 solves, addressed directly through optimistic locking, an availability-aware capped retry on
 lost version races, safe retry via idempotency keys, and a race-free waitlist promotion path.
 
-Built with Java 21, Spring Boot 4.1, Spring Security 7, MySQL, and React.
+Built with Java 21, Spring Boot 4.1, Spring Security 7, MySQL, TiDB Cloud, and React.
 
 For the reasoning behind the key architectural decisions in this project — optimistic locking
 over pessimistic, idempotency key handling, waitlist promotion, and known limitations — see
@@ -58,16 +58,18 @@ served live via Swagger UI once the application is running, rather than duplicat
 bearer authentication configured via the Authorize button.*
 
 **Live demo:**
-- Backend health check: https://resource-reservation-engine.onrender.com/actuator/health
+- Backend health check: https://resource-reservation-engine-sg.onrender.com/actuator/health
 - App: https://resource-reservation-engine.vercel.app
-- Swagger UI: https://resource-reservation-engine.onrender.com/swagger-ui.html
+- Swagger UI: https://resource-reservation-engine-sg.onrender.com/swagger-ui.html
 
-**Demo accounts:** `demo.user1@test.com` through `demo.user8@test.com` — pre-seeded specifically
-for the Concurrency Demo panel.
+**Demo accounts:** `demo.user1@test.com` through `demo.user8@test.com` — reserved specifically
+for the Concurrency Demo panel. These accounts must be registered before running the demo
+against a freshly initialized database. Demo resources are created by the administrator
+through Swagger UI.
 
 The backend runs on Render's free tier, which spins down after inactivity — the first request
-after idle may take 30–60 seconds to respond while the instance wakes up. Subsequent requests
-are fast.
+after idle may take several minutes to respond while the instance wakes up. Subsequent requests
+avoid this startup overhead.
 
 ---
 
@@ -78,10 +80,10 @@ are fast.
 | Language | Java 21 |
 | Framework | Spring Boot 4.1 |
 | Security | Spring Security 7 — JWT-based, stateless, method-level authorization via `@PreAuthorize` |
-| Persistence | Spring Data JPA, Hibernate, MySQL |
+| Persistence | Spring Data JPA, Hibernate, MySQL (local), TiDB Cloud (production) |
 | Frontend | React (Vite), plain JavaScript — no UI, state, or routing libraries |
 | API Documentation | springdoc-openapi (Swagger UI) |
-| Infrastructure | Docker, Docker Compose, Render, Aiven (MySQL), Vercel |
+| Infrastructure | Docker, Docker Compose, Render, TiDB Cloud, Vercel |
 
 ---
 
@@ -112,11 +114,13 @@ are fast.
   instance, covering both the backend API and the React frontend together
 - Local MySQL runnable via Docker Compose as an alternative to a native install, on a separate
   port so both can coexist
-- Deployed to production: backend on Render (Docker, Oregon region), MySQL on a shared Aiven
-  instance with a database-scoped service user isolated from the sibling project sharing that
-  instance, frontend on Vercel with `VITE_API_URL` driving the API base URL at build time. Full
-  end-to-end smoke test passed against the live deployment, including the concurrency demo
-  against real seeded accounts.
+- Deployed to production: backend on Render (Docker, Singapore region), TiDB Cloud Starter
+  (AWS Singapore) providing dedicated MySQL-compatible persistence with a database-scoped
+  application user, and frontend on Vercel with `VITE_API_URL` driving the API base URL at
+  build time. Database connections use TLS with server certificate and hostname verification
+  through `sslMode=VERIFY_IDENTITY`. Basic application functionality has been verified
+  following the infrastructure migration; full concurrency regression testing against TiDB
+  remains pending.
 
 ---
 
@@ -226,9 +230,9 @@ for a project centered on getting concurrent state right.
   inline, no toast — the result renders directly on the resource's card.
 - **My Bookings** — lists the caller's own bookings (`CONFIRMED`, `WAITLISTED`, `CANCELLED`),
   cancel action removed once a booking is already cancelled.
-- **Concurrency demo** — logs into 8 fixed seeded accounts
-  (`demo.user1@test.com`–`demo.user8@test.com`, registered once beforehand with a shared
-  password) and fires their booking requests simultaneously via `Promise.all` against a resource
+- **Concurrency demo** — logs into 8 fixed demo accounts
+  (`demo.user1@test.com`–`demo.user8@test.com`, which must be registered beforehand with the
+  shared demo password) and fires their booking requests simultaneously via `Promise.all` against a resource
   selected from a live dropdown, timing each request with `performance.now()`. The panel is
   deliberately restricted to these 8 fixed accounts rather than accepting arbitrary users — this
   is a controlled demonstration of the backend's race handling, not a general load-testing tool,
@@ -292,8 +296,29 @@ across restarts and has restart policy `no` — it must be started manually each
 `application.yml`; these were removed after the file was found to be tracked with real values,
 and both secrets were rotated as a result.
 
-### Steps
+For hosted deployment, Render supplies the production configuration through environment
+variables. The `SPRING_DATASOURCE_URL` override explicitly selects the TiDB Cloud endpoint
+on port `4000` with verified TLS.
 
+| Production Variable | Purpose |
+|---|---|
+| `DB_HOST` | TiDB Cloud database endpoint |
+| `DB_PORT` | Database connection port (`4000`) |
+| `DB_NAME` | Application database name |
+| `DB_USERNAME` | Database-scoped application user |
+| `DB_PASSWORD` | Database authentication credential |
+| `SPRING_DATASOURCE_URL` | JDBC URL with `sslMode=VERIFY_IDENTITY` and `serverTimezone=UTC` |
+| `JWT_SECRET` | Private JWT signing key |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Administrator initialization credentials |
+| `VITE_API_URL` | Hosted backend API base URL, configured in Vercel |
+
+The hosted infrastructure was migrated to Singapore in December 2026, aligning backend compute
+and relational persistence geographically. A fresh database schema was initialized without
+restoring historical demonstration data. The multi-stage Docker build uses a Google-hosted
+Maven Central mirror through `backend/settings.xml` to avoid the HTTP 429 dependency
+resolution errors encountered during infrastructure migration work.
+
+### Steps
 ```bash
 cd backend
 ./mvnw spring-boot:run
